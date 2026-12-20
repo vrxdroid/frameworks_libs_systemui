@@ -19,8 +19,6 @@ package com.android.launcher3.icons;
 import static android.content.res.Resources.ID_NULL;
 import static android.graphics.drawable.AdaptiveIconDrawable.getExtraInsetFraction;
 
-import static com.android.launcher3.util.override.MainThreadInitializedObject.forOverride;
-
 import android.annotation.TargetApi;
 import android.content.ComponentName;
 import android.content.Context;
@@ -46,16 +44,13 @@ import androidx.core.os.BuildCompat;
 import com.android.launcher3.icons.cache.CachingLogic;
 import com.android.launcher3.util.ComponentKey;
 
-import com.android.launcher3.util.override.MainThreadInitializedObject;
-import com.android.launcher3.util.override.ResourceBasedOverride;
-
 import java.util.Calendar;
 import java.util.Objects;
 
 /**
  * Class to handle icon loading from different packages
  */
-public class IconProvider implements ResourceBasedOverride {
+public class IconProvider {
 
     private static final String TAG = "IconProvider";
     private static final boolean DEBUG = false;
@@ -69,9 +64,6 @@ public class IconProvider implements ResourceBasedOverride {
 
     @NonNull
     protected PersistedItemState mSystemState = new PersistedItemState();
-
-    public static MainThreadInitializedObject<IconProvider> INSTANCE =
-            forOverride(IconProvider.class, R.string.icon_provider_class);
 
     public IconProvider(Context context) {
         mContext = context;
@@ -148,8 +140,10 @@ public class IconProvider implements ResourceBasedOverride {
             icon = loadPackageIconWithFallback(info, appInfo, iconDpi);
             if (ATLEAST_T && icon instanceof AdaptiveIconDrawable && td != null) {
                 AdaptiveIconDrawable aid = (AdaptiveIconDrawable) icon;
-                icon = new AdaptiveIconDrawable(aid.getBackground(),
-                        aid.getForeground(), td.loadPaddedDrawable());
+                if  (aid.getMonochrome() == null) {
+                    icon = new AdaptiveIconDrawable(aid.getBackground(),
+                            aid.getForeground(), td.loadPaddedDrawable());
+                }
             }
         }
         return icon;
@@ -210,6 +204,9 @@ public class IconProvider implements ResourceBasedOverride {
                 Drawable drawable = resources.getDrawableForDensity(id, iconDpi, null /* theme */);
                 if (ATLEAST_T && drawable instanceof AdaptiveIconDrawable && td != null) {
                     AdaptiveIconDrawable aid = (AdaptiveIconDrawable) drawable;
+                    if  (aid.getMonochrome() != null) {
+                        return drawable;
+                    }
                     if ("array".equals(td.mResources.getResourceTypeName(td.mResID))) {
                         TypedArray ta = td.mResources.obtainTypedArray(td.mResID);
                         int monoId = ta.getResourceId(IconProvider.getDay(), ID_NULL);
@@ -217,9 +214,6 @@ public class IconProvider implements ResourceBasedOverride {
                         return monoId == ID_NULL ? drawable
                                 : new AdaptiveIconDrawable(aid.getBackground(), aid.getForeground(),
                                         new ThemeData(td.mResources, monoId).loadPaddedDrawable());
-                    }
-                    if  (aid.getMonochrome() != null) {
-                        return drawable;
                     }
                 }
                 return drawable;
@@ -273,8 +267,9 @@ public class IconProvider implements ResourceBasedOverride {
      */
     public void updateSystemState() {
         mSystemState = mSystemState.withLocaleAndSdk(
-                mContext.getResources().getConfiguration().getLocales().toLanguageTags(),
-                Build.VERSION.INCREMENTAL);
+                mContext.getResources().getConfiguration().getLocales().toLanguageTags()
+                        + ThemedIconSettings.getState(mContext),
+                Build.VERSION.SDK_INT);
     }
 
     /**
@@ -306,19 +301,20 @@ public class IconProvider implements ResourceBasedOverride {
         }
 
         Drawable loadPaddedDrawable() {
+            Drawable d;
             try {
                 if (!"drawable".equals(mResources.getResourceTypeName(mResID))) {
                     return null;
                 }
-                Drawable d = mResources.getDrawable(mResID).mutate();
-                d = new InsetDrawable(d, .2f);
-                float inset = getExtraInsetFraction() / (1 + 2 * getExtraInsetFraction());
-                Drawable fg = new InsetDrawable(d, inset);
-                return fg;
+                d = mResources.getDrawable(mResID).mutate();
             } catch (Resources.NotFoundException e) {
-                // Invalid resource ID from a third-party app. Fail gracefully.
+                // RR: the ID came from an overlay that has changed since
                 return null;
             }
+            d = new InsetDrawable(d, .2f);
+            float inset = getExtraInsetFraction() / (1 + 2 * getExtraInsetFraction());
+            Drawable fg = new InsetDrawable(d, inset);
+            return fg;
         }
     }
 }

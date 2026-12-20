@@ -37,9 +37,9 @@ import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import com.android.launcher3.BadgeProvider
 import com.android.launcher3.Flags
+import com.android.launcher3.icons.ThemedIconSettings
 import com.android.launcher3.icons.BaseIconFactory
 import com.android.launcher3.icons.BitmapInfo
-import com.android.launcher3.icons.ClockDrawableWrapper
 import com.android.launcher3.icons.ClockDrawableWrapper.ClockAnimationInfo
 import com.android.launcher3.icons.IconThemeController
 import com.android.launcher3.icons.MonochromeIconFactory
@@ -66,11 +66,9 @@ class MonoIconThemeController(
         val currentDelegateFactory = info.delegateFactory
         if (currentDelegateFactory is ClockAnimationInfo) {
             val fullDrawable = currentDelegateFactory.baseDrawableState.newDrawable()
-            val fullAdaptive = fullDrawable as? AdaptiveIconDrawable
-            val monoDrawable = fullAdaptive?.monochrome?.mutate()
+            val monoDrawable = (fullDrawable as? AdaptiveIconDrawable)?.monochrome?.mutate()
 
             if (monoDrawable is LayerDrawable) {
-                graftMissingSecondHand(fullAdaptive, monoDrawable, currentDelegateFactory)
                 return ClockThemedBitmap(
                     currentDelegateFactory.copy(
                         baseDrawableState = AdaptiveIconDrawable(null, monoDrawable).constantState!!
@@ -82,10 +80,13 @@ class MonoIconThemeController(
             }
         }
 
+        val padding = ThemedIconSettings.getIconInsetInPixels(factory.context, factory.iconBitmapSize)
+
         val mono = icon.monochrome
         if (mono != null) {
+            val monoBitmap = InsetDrawable(mono, -getExtraInsetFraction())
             return MonoThemedBitmap(
-                InsetDrawable(mono, -getExtraInsetFraction()).toAlphaBitmap(factory.iconBitmapSize),
+                monoBitmap.toAlphaBitmap(factory.iconBitmapSize, padding),
                 colorProvider,
             )
         }
@@ -101,7 +102,7 @@ class MonoIconThemeController(
             val monoFactory = MonochromeIconFactory(info.icon.width)
             val wrappedIcon = monoFactory.wrap(icon)
             return MonoThemedBitmap(
-                wrappedIcon.toAlphaBitmap(factory.iconBitmapSize),
+                wrappedIcon.toAlphaBitmap(factory.iconBitmapSize, padding),
                 colorProvider,
                 monoFactory.luminanceDiff,
             )
@@ -110,55 +111,18 @@ class MonoIconThemeController(
         return ThemedBitmap.NOT_SUPPORTED
     }
 
-    private fun graftMissingSecondHand(
-        fullAdaptive: AdaptiveIconDrawable?,
-        monoDrawable: LayerDrawable,
-        animInfo: ClockAnimationInfo,
-    ) {
-        try {
-            val sec = animInfo.secondLayerIndex
-            if (sec == ClockDrawableWrapper.INVALID_VALUE) return
-            val fg = fullAdaptive?.foreground as? LayerDrawable ?: return
-            if (sec >= fg.numberOfLayers) return
-            if (sec < monoDrawable.numberOfLayers &&
-                isLayerVisible(monoDrawable.getDrawable(sec))
-            ) {
-                return
-            }
-            val donor = fg.getDrawable(sec)?.constantState?.newDrawable() ?: return
-            if (sec < monoDrawable.numberOfLayers) {
-                monoDrawable.setDrawable(sec, donor)
-            } else if (sec == monoDrawable.numberOfLayers) {
-                monoDrawable.addLayer(donor)
-            }
-        } catch (e: Exception) {
+    private fun Drawable.toAlphaBitmap(size: Int, padding: Int = 0): Bitmap {
+        val bmp = Bitmap.createBitmap(size, size, ALPHA_8)
+        val canvas = Canvas(bmp)
+        if (padding > 0) {
+            val s = (size - 2f * padding) / size
+            canvas.save()
+            canvas.scale(s, s, size / 2f, size / 2f)
         }
-    }
-
-    private fun isLayerVisible(d: Drawable?): Boolean {
-        if (d == null) return false
-        return try {
-            val size = 64
-            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            val layer = d.constantState?.newDrawable()?.mutate() ?: d
-            layer.setBounds(0, 0, size, size)
-            layer.level = 5000
-            layer.draw(canvas)
-            val px = IntArray(size * size)
-            bmp.getPixels(px, 0, size, 0, 0, size, size)
-            bmp.recycle()
-            px.any { (it ushr 24) > 8 }
-        } catch (e: Exception) {
-            true
-        }
-    }
-
-    private fun Drawable.toAlphaBitmap(size: Int): Bitmap {
-        val result = Bitmap.createBitmap(size, size, ALPHA_8)
         setBounds(0, 0, size, size)
-        draw(Canvas(result))
-        return result
+        draw(canvas)
+        if (padding > 0) canvas.restore()
+        return bmp
     }
 
     override fun decode(
@@ -204,10 +168,11 @@ class MonoIconThemeController(
         originalIcon.mutate()
         originalIcon.monochrome?.let {
             val colors = colorProvider(context)
-            it.setTint(colors.iconForegroundColor)
+            val monoDrawable = InsetDrawable(it.mutate(), ThemedIconSettings.getIconInsetFraction(context))
+            monoDrawable.setTint(colors.iconForegroundColor)
             return@createThemedAdaptiveIcon AdaptiveIconDrawable(
                 ColorDrawable(colors.iconBackgroundColor),
-                it,
+                monoDrawable,
             )
         }
 
